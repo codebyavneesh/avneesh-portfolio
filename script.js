@@ -39,139 +39,103 @@ if (!reduceMotion && 'IntersectionObserver' in window) {
   });
 }
 
-if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+const spotlight = document.querySelector('.cursor-spotlight');
+const depthElements = document.querySelectorAll('[data-depth]');
+const tiltStates = new Map();
+
+if (!reduceMotion && finePointer.matches) {
+  let targetX = 0;
+  let targetY = 0;
+  let currentX = 0;
+  let currentY = 0;
+  let frame = 0;
+  let pointerActive = false;
+
+  const requestFrame = () => {
+    if (!frame) frame = requestAnimationFrame(updateParallax);
+  };
+
+  function updateParallax() {
+    frame = 0;
+    currentX += (targetX - currentX) * 0.1;
+    currentY += (targetY - currentY) * 0.1;
+    const root = document.documentElement;
+    const pixelX = currentX * window.innerWidth / 2;
+    const pixelY = currentY * window.innerHeight / 2;
+
+    root.style.setProperty('--cursor-x', `${pixelX}px`);
+    root.style.setProperty('--cursor-y', `${pixelY}px`);
+    root.style.setProperty('--background-x', `${-currentX * 12}px`);
+    root.style.setProperty('--background-y', `${-currentY * 10}px`);
+    root.style.setProperty('--background-rotate-x', `${currentY * -0.8}deg`);
+    root.style.setProperty('--background-rotate-y', `${currentX * 0.8}deg`);
+    root.style.setProperty('--scene-rotate-x', `${currentY * -1.1}deg`);
+    root.style.setProperty('--scene-rotate-y', `${currentX * 1.1}deg`);
+    spotlight?.classList.toggle('is-visible', pointerActive);
+
+    depthElements.forEach((element) => {
+      const depth = element.dataset.depth === 'foreground' ? 8 : 4;
+      element.style.setProperty('--depth-x', `${currentX * depth}px`);
+      element.style.setProperty('--depth-y', `${currentY * depth}px`);
+    });
+
+    let needsAnotherFrame = Math.abs(targetX - currentX) > 0.001
+      || Math.abs(targetY - currentY) > 0.001;
+    tiltStates.forEach((state, card) => {
+      state.currentX += (state.targetX - state.currentX) * 0.18;
+      state.currentY += (state.targetY - state.currentY) * 0.18;
+      card.style.setProperty('--tilt-x', `${state.currentX}deg`);
+      card.style.setProperty('--tilt-y', `${state.currentY}deg`);
+
+      if (Math.abs(state.targetX - state.currentX) > 0.01
+        || Math.abs(state.targetY - state.currentY) > 0.01) {
+        needsAnotherFrame = true;
+      } else if (!state.active) {
+        card.classList.remove('is-tilting');
+        tiltStates.delete(card);
+      }
+    });
+
+    if (needsAnotherFrame) requestFrame();
+  }
+
+  window.addEventListener('pointermove', (event) => {
+    targetX = (event.clientX / window.innerWidth - 0.5) * 2;
+    targetY = (event.clientY / window.innerHeight - 0.5) * 2;
+    pointerActive = true;
+    requestFrame();
+  }, { passive: true });
+
+  window.addEventListener('pointerout', (event) => {
+    if (event.relatedTarget) return;
+    pointerActive = false;
+    targetX = 0;
+    targetY = 0;
+    requestFrame();
+  });
+
   document.querySelectorAll('.project-card').forEach((card) => {
+    const state = { currentX: 0, currentY: 0, targetX: 0, targetY: 0, active: false };
     card.addEventListener('pointermove', (event) => {
       const bounds = card.getBoundingClientRect();
       const x = (event.clientX - bounds.left) / bounds.width - 0.5;
       const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-      card.style.transform = `perspective(1000px) rotateX(${-y * 5}deg) rotateY(${x * 5}deg) translateY(-4px)`;
-    });
+      state.targetX = -y * 7;
+      state.targetY = x * 7;
+      state.active = true;
+      card.classList.add('is-tilting');
+      card.style.setProperty('--card-light-x', `${(x + 0.5) * 100}%`);
+      card.style.setProperty('--card-light-y', `${(y + 0.5) * 100}%`);
+      tiltStates.set(card, state);
+      requestFrame();
+    }, { passive: true });
+
     card.addEventListener('pointerleave', () => {
-      card.style.removeProperty('transform');
+      state.targetX = 0;
+      state.targetY = 0;
+      state.active = false;
+      requestFrame();
     });
   });
-}
-
-const sceneCanvas = document.querySelector('#dataScene');
-if (sceneCanvas && 'IntersectionObserver' in window) {
-  const sceneObserver = new IntersectionObserver((entries, observer) => {
-    if (entries.some((entry) => entry.isIntersecting)) {
-      observer.disconnect();
-      loadDataScene(sceneCanvas);
-    }
-  }, { rootMargin: '100px' });
-  sceneObserver.observe(sceneCanvas);
-} else if (sceneCanvas) {
-  loadDataScene(sceneCanvas);
-}
-
-async function loadDataScene(canvas) {
-  try {
-    const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js');
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 80);
-    camera.position.set(5.1, 4.2, 8.2);
-    camera.lookAt(0, 0.45, 0);
-
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: window.innerWidth > 620,
-      powerPreference: 'low-power',
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 620 ? 1 : 1.5));
-    renderer.setClearColor(0x000000, 0);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-
-    const group = new THREE.Group();
-    scene.add(group);
-    scene.add(new THREE.AmbientLight(0x9bc8a5, 2));
-    const keyLight = new THREE.PointLight(0x8de0a2, 24, 18);
-    keyLight.position.set(-2, 5, 4);
-    scene.add(keyLight);
-
-    const barGeometry = new THREE.BoxGeometry(0.105, 1, 0.105);
-    const barMaterial = new THREE.MeshStandardMaterial({
-      color: 0x80d89a,
-      metalness: 0.35,
-      roughness: 0.35,
-      emissive: 0x173a25,
-    });
-    const columns = 11;
-    const rows = 7;
-    const bars = new THREE.InstancedMesh(barGeometry, barMaterial, columns * rows);
-    const matrix = new THREE.Matrix4();
-    const color = new THREE.Color();
-    let index = 0;
-
-    for (let row = 0; row < rows; row += 1) {
-      for (let column = 0; column < columns; column += 1) {
-        const wave = Math.sin(column * 0.58 + row * 0.34) * 0.35;
-        const height = 0.28 + ((column + row * 1.6) / (columns + rows * 1.6)) * 1.65 + wave;
-        matrix.makeScale(1, height, 1);
-        matrix.setPosition((column - 5) * 0.28, height / 2, (row - 3) * 0.28);
-        bars.setMatrixAt(index, matrix);
-        color.setHSL(column === 9 && row === 2 ? 0.07 : 0.38, 0.44, 0.56 + height * 0.035);
-        bars.setColorAt(index, color);
-        index += 1;
-      }
-    }
-    bars.instanceMatrix.needsUpdate = true;
-    if (bars.instanceColor) bars.instanceColor.needsUpdate = true;
-    group.add(bars);
-
-    const points = [];
-    for (let step = 0; step <= 10; step += 1) {
-      const x = (step - 5) * 0.28;
-      const y = 0.45 + step * 0.15 + Math.sin(step * 0.8) * 0.2;
-      points.push(new THREE.Vector3(x, y, -1.3));
-    }
-    const trend = new THREE.Mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 44, 0.018, 5, false),
-      new THREE.MeshBasicMaterial({ color: 0xf2a27f })
-    );
-    group.add(trend);
-
-    const particleCount = window.innerWidth < 620 ? 90 : 190;
-    const particlePositions = new Float32Array(particleCount * 3);
-    for (let particle = 0; particle < particleCount; particle += 1) {
-      particlePositions[particle * 3] = (Math.random() - 0.5) * 6;
-      particlePositions[particle * 3 + 1] = Math.random() * 3.5;
-      particlePositions[particle * 3 + 2] = (Math.random() - 0.5) * 4;
-    }
-    const particleGeometry = new THREE.BufferGeometry();
-    particleGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
-    const particles = new THREE.Points(
-      particleGeometry,
-      new THREE.PointsMaterial({ color: 0xa3e9b2, size: 0.025, transparent: true, opacity: 0.7 })
-    );
-    scene.add(particles);
-
-    function resize() {
-      const { width, height } = canvas.getBoundingClientRect();
-      if (!width || !height) return;
-      camera.aspect = width / height;
-      camera.position.x = width < 480 ? 4.1 : 5.1;
-      camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
-      renderer.render(scene, camera);
-    }
-
-    const resizeObserver = new ResizeObserver(resize);
-    resizeObserver.observe(canvas);
-    resize();
-
-    if (!reduceMotion) {
-      renderer.setAnimationLoop((time) => {
-        const seconds = time * 0.00035;
-        group.rotation.y = Math.sin(seconds) * 0.11;
-        group.position.y = Math.sin(seconds * 1.7) * 0.07;
-        particles.rotation.y = seconds * 0.24;
-        renderer.render(scene, camera);
-      });
-    }
-  } catch (error) {
-    console.warn('The 3D data visualization could not be loaded; showing the chart fallback.', error);
-  }
 }
